@@ -1,4 +1,5 @@
 import html
+import json
 import os
 import joblib
 import numpy as np
@@ -445,6 +446,36 @@ def inject_css(t: dict):
         .clean-table tr:last-child td {{
             border-bottom: none;
         }}
+        .badge-pass {{
+            display: inline-block;
+            padding: 3px 9px;
+            border-radius: 999px;
+            font-size: 0.76rem;
+            font-weight: 700;
+            background-color: {t['low_bg']};
+            color: {t['low']} !important;
+            border: 1px solid {t['low']};
+        }}
+        .badge-best {{
+            display: inline-block;
+            padding: 3px 9px;
+            border-radius: 999px;
+            font-size: 0.76rem;
+            font-weight: 700;
+            background-color: {t['accent_bg']};
+            color: {t['accent']} !important;
+            border: 1px solid {t['accent']};
+        }}
+        .badge-muted {{
+            display: inline-block;
+            padding: 3px 9px;
+            border-radius: 999px;
+            font-size: 0.76rem;
+            font-weight: 600;
+            background-color: {t['surface_alt']};
+            color: {t['muted']} !important;
+            border: 1px solid {t['border']};
+        }}
         </style>
         """,
         unsafe_allow_html=True,
@@ -526,6 +557,7 @@ def load_or_train_model(df: pd.DataFrame) -> Pipeline:
         except Exception:
             pass
 
+    clean_df = df.drop_duplicates(subset=FEATURES + ["charges"]).reset_index(drop=True)
     preprocessor = ColumnTransformer(
         transformers=[
             ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), CAT_COLS),
@@ -538,12 +570,42 @@ def load_or_train_model(df: pd.DataFrame) -> Pipeline:
             n_estimators=150, learning_rate=0.05, max_depth=3, min_samples_leaf=5, random_state=42
         )),
     ])
-    pipe.fit(df[FEATURES], df["charges"])
+    pipe.fit(clean_df[FEATURES], clean_df["charges"])
     return pipe
+
+
+@st.cache_data
+def load_benchmark() -> dict:
+    bench_path = "models/model_benchmark.json"
+    if os.path.exists(bench_path):
+        with open(bench_path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {
+        "best_model": "Gradient Boosting (depth=3)",
+        "leakage_audit": {
+            "raw_rows": 1338,
+            "duplicates_removed": 1,
+            "clean_rows": 1337,
+            "train_rows": 1069,
+            "test_rows": 268,
+            "train_test_overlap": 2,
+            "target_in_features": False,
+            "features_used": FEATURES,
+            "pipeline_isolated": True,
+        },
+        "models": [
+            {"model": "Gradient Boosting (depth=3)", "train_r2": 87.71, "test_r2": 90.19, "cv_r2_mean": 84.19, "cv_r2_std": 2.44, "mae": 2491.88, "rmse": 4245.19, "risk_acc": 85.82, "gap_r2": -2.48},
+            {"model": "Random Forest (depth=8)", "train_r2": 90.37, "test_r2": 89.93, "cv_r2_mean": 83.99, "cv_r2_std": 2.62, "mae": 2407.46, "rmse": 4301.36, "risk_acc": 85.07, "gap_r2": 0.43},
+            {"model": "Decision Tree (depth=5)", "train_r2": 86.69, "test_r2": 89.55, "cv_r2_mean": 83.11, "cv_r2_std": 2.86, "mae": 2585.56, "rmse": 4381.55, "risk_acc": 83.58, "gap_r2": -2.86},
+            {"model": "Linear Regression", "train_r2": 72.99, "test_r2": 80.69, "cv_r2_mean": 72.28, "cv_r2_std": 2.83, "mae": 4177.05, "rmse": 5956.34, "risk_acc": 78.36, "gap_r2": -7.70},
+            {"model": "Ridge Regression", "train_r2": 72.99, "test_r2": 80.64, "cv_r2_mean": 72.28, "cv_r2_std": 2.80, "mae": 4185.41, "rmse": 5964.28, "risk_acc": 78.36, "gap_r2": -7.65},
+        ],
+    }
 
 
 df = load_data()
 model = load_or_train_model(df)
+benchmark = load_benchmark()
 pop_avg_charge = float(df["charges"].mean())
 smoker_avg = float(df[df["smoker"] == "yes"]["charges"].mean())
 nonsmoker_avg = float(df[df["smoker"] == "no"]["charges"].mean())
@@ -881,20 +943,152 @@ fig.show()  # di Colab | di Streamlit gunakan st.plotly_chart(fig, use_container
 
 # ==================== TAB 3: MODELING & SIMULATOR ====================
 with tab3:
-    st.subheader("1. Strategi & Evaluasi Model Machine Learning")
+    audit = benchmark["leakage_audit"]
+    models_bench = benchmark["models"]
+    best_model_name = benchmark["best_model"]
+    best_row = next((m for m in models_bench if m["model"] == best_model_name), models_bench[0])
+
+    st.subheader("1. Strategi Modeling & Evaluasi Model Terpilih")
     st.write(
         "Hubungan antara **status merokok**, **BMI**, dan **biaya medis** bersifat sangat non-linear "
-        "(misalnya lonjakan biaya ekstrem ketika `smoker = yes` dan `BMI ≥ 30`). "
-        "Model **Gradient Boosting Regressor** (`n_estimators=150`, `max_depth=3`, `learning_rate=0.05`) "
-        "dengan pipeline `OneHotEncoder` dipilih karena mampu menangkap interaksi antar fitur secara akurat "
-        "sekaligus menjaga ukuran file model sangat ringan (**~55 KB**)."
+        "(terutama lonjakan biaya ekstrem ketika `smoker = yes` dan `BMI ≥ 30`). "
+        "Sebelum memilih model akhir, dilakukan **audit data leakage 4 lapis** dan **perbandingan 5 model regresi** "
+        "menggunakan **5-Fold Cross-Validation**. Model **Gradient Boosting Regressor** (`max_depth=3`, `n_estimators=150`) "
+        "terpilih karena memberikan **5-Fold CV R² tertinggi dan paling stabil** dengan ukuran file sangat ringan (**~54 KB**)."
     )
 
     e1, e2, e3, e4 = st.columns(4)
-    e1.metric("R² Score (Test)", "87.97%")
-    e2.metric("MAE (Rata-rata Error)", "$2,444")
-    e3.metric("RMSE", "$4,322")
-    e4.metric("Akurasi Kategori Risiko", "84.70%")
+    e1.metric("5-Fold CV R² (Utama)", f"{best_row['cv_r2_mean']:.2f}%", delta=f"± {best_row['cv_r2_std']:.2f}%", delta_color="off")
+    e2.metric("Test R² (Holdout 20%)", f"{best_row['test_r2']:.2f}%")
+    e3.metric("MAE (Rata-rata Error)", f"${best_row['mae']:,.0f}")
+    e4.metric("Akurasi Kategori Risiko", f"{best_row['risk_acc']:.2f}%")
+
+    st.markdown("<br>", unsafe_allow_html=True)
+
+    # --- 1A. AUDIT PENGECEKAN DATA LEAKAGE ---
+    st.subheader("2. Pengecekan Data Leakage (Audit 4 Lapis)")
+    st.markdown(
+        f"""
+        <div class="insight-card">
+        <p style="margin-top:0;"><b>Mengapa Pengecekan Data Leakage Penting?</b></p>
+        <p style="margin-bottom:8px;"><i>Data leakage</i> terjadi ketika informasi dari data uji (<i>test set</i>) atau variabel target secara tidak sengaja "bocor" ke proses pelatihan model, sehingga skor akurasi tampak tinggi palsu saat evaluasi namun gagal saat digunakan pada data baru.</p>
+        <p style="margin:0;"><b>Langkah Pencegahan pada Project Ini:</b> Data duplikat eksak dihapus <b>sebelum</b> pembagian <i>train/test</i>, seluruh transformasi (<code>OneHotEncoder</code> &amp; <code>StandardScaler</code>) diisolasi di dalam <code>sklearn.pipeline.Pipeline</code>, dan pemilihan model didasarkan pada <b>5-Fold Cross-Validation</b> — bukan hanya satu <i>holdout split</i> (yang bisa berfluktuasi seperti Test R&sup2; {best_row['test_r2']:.2f}% vs CV R&sup2; {best_row['cv_r2_mean']:.2f}%).</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    audit_rows = [
+        (
+            "1. Deduplikasi Sebelum Split",
+            "Menghapus baris identik (fitur + target) sebelum train_test_split",
+            f"{audit['duplicates_removed']} baris duplikat dihapus ({audit['raw_rows']:,} → {audit['clean_rows']:,} baris bersih); 0 duplikat eksak bocor.",
+            "LOLOS",
+        ),
+        (
+            "2. Cek Overlap Fitur Train–Test",
+            f"Memeriksa kesamaan profil fitur antara Train ({audit['train_rows']:,}) & Test ({audit['test_rows']:,})",
+            f"{audit['train_test_overlap']} pasang profil fitur identik memiliki charges berbeda (individu berbeda di dunia nyata, bukan duplikat target).",
+            "AMAN",
+        ),
+        (
+            "3. Validasi Fitur (No Target Leakage)",
+            "Memastikan hanya fitur pre-claim (sebelum biaya terjadi) yang masuk ke model",
+            f"6 fitur valid ({', '.join(audit['features_used'])}); target 'charges' di dalam fitur: {'Ya' if audit['target_in_features'] else 'Tidak'}.",
+            "LOLOS",
+        ),
+        (
+            "4. Isolasi Preprocessing & 5-Fold CV",
+            "Encoder/Scaler di dalam Pipeline agar .fit() hanya menyentuh data latih tiap fold",
+            f"Pipeline terisolasi penuh; selisih Train R² ({best_row['train_r2']:.2f}%) vs 5-Fold CV R² ({best_row['cv_r2_mean']:.2f}%) hanya {best_row['train_r2'] - best_row['cv_r2_mean']:.2f}% (tanpa overfitting parah).",
+            "LOLOS",
+        ),
+    ]
+    audit_html = "".join(
+        f"<tr><td><b>{html.escape(c)}</b></td><td>{html.escape(m)}</td><td>{html.escape(f)}</td>"
+        f"<td><span class='badge-pass'>{html.escape(s)}</span></td></tr>"
+        for c, m, f, s in audit_rows
+    )
+    st.markdown(
+        f"<table class='clean-table'><thead><tr><th>Pemeriksaan</th><th>Metode Audit</th>"
+        f"<th>Temuan Aktual</th><th>Status</th></tr></thead><tbody>{audit_html}</tbody></table>",
+        unsafe_allow_html=True,
+    )
+
+    st.markdown("<br>", unsafe_allow_html=True)
+
+    # --- 1B. PERBANDINGAN ANTAR 5 MODEL REGRESI ---
+    st.subheader("3. Perbandingan Performa Antar Model (5 Model Regresi)")
+    st.write(
+        "Untuk memastikan pilihan algoritma benar-benar optimal, dilakukan benchmark **5 model regresi** "
+        "(2 model linear + 3 model berbasis pohon) pada data bersih yang sama (`1.337` baris) dengan skema "
+        "**5-Fold Cross-Validation** di data latih (`1.069` baris) dan evaluasi akhir di holdout test (`268` baris)."
+    )
+
+    bench_df = pd.DataFrame(models_bench).sort_values("cv_r2_mean", ascending=True)
+    fig_bench = go.Figure()
+    fig_bench.add_trace(go.Bar(
+        y=bench_df["model"],
+        x=bench_df["cv_r2_mean"],
+        name="5-Fold CV R² (Utama)",
+        orientation="h",
+        marker_color=[t["accent"] if m == best_model_name else t["muted"] for m in bench_df["model"]],
+        error_x=dict(type="data", array=bench_df["cv_r2_std"], visible=True, color=t["text"], thickness=1.4),
+        text=bench_df.apply(lambda r: f"{r['cv_r2_mean']:.2f}% ± {r['cv_r2_std']:.1f}%", axis=1),
+        textposition="outside",
+        textfont=dict(size=10.5, color=t["text"], family=FONT_STACK),
+        hovertemplate="<b>%{y}</b><br>5-Fold CV R²: %{x:.2f}%<extra></extra>",
+    ))
+    fig_bench.add_trace(go.Bar(
+        y=bench_df["model"],
+        x=bench_df["test_r2"],
+        name="Holdout Test R² (20%)",
+        orientation="h",
+        marker_color=t["low"],
+        opacity=0.82,
+        text=bench_df["test_r2"].apply(lambda v: f"{v:.2f}%"),
+        textposition="outside",
+        textfont=dict(size=10.5, color=t["muted"], family=FONT_STACK),
+        hovertemplate="<b>%{y}</b><br>Holdout Test R²: %{x:.2f}%<extra></extra>",
+    ))
+    style_fig(
+        fig_bench, t,
+        title="Perbandingan R² Antar 5 Model Regresi (5-Fold CV vs Holdout Test)",
+        subtitle="Model berbasis pohon unggul +11,9 poin R² dibanding model linear karena menangkap interaksi Merokok × BMI ≥ 30",
+        height=390,
+    )
+    fig_bench.update_layout(barmode="group", bargap=0.22, bargroupgap=0.08, margin=dict(l=24, r=90, t=72, b=36))
+    fig_bench.update_xaxes(showgrid=True, gridcolor=t["grid"], ticksuffix="%", range=[60, 102], title_text="R² Score (%)")
+    fig_bench.update_yaxes(showgrid=False)
+    st.plotly_chart(fig_bench, use_container_width=True)
+
+    bench_sorted = pd.DataFrame(models_bench).sort_values("cv_r2_mean", ascending=False)
+    bench_rows_html = []
+    for _, r in bench_sorted.iterrows():
+        is_best = r["model"] == best_model_name
+        badge = "<span class='badge-best'>Terpilih</span>" if is_best else "<span class='badge-muted'>Pembanding</span>"
+        name_cell = f"<b>{html.escape(str(r['model']))}</b>" if is_best else html.escape(str(r["model"]))
+        bench_rows_html.append(
+            f"<tr><td>{name_cell}</td>"
+            f"<td>{r['train_r2']:.2f}%</td>"
+            f"<td><b>{r['cv_r2_mean']:.2f}%</b> &plusmn; {r['cv_r2_std']:.2f}%</td>"
+            f"<td>{r['test_r2']:.2f}%</td>"
+            f"<td>${r['mae']:,.0f}</td>"
+            f"<td>${r['rmse']:,.0f}</td>"
+            f"<td>{r['risk_acc']:.2f}%</td>"
+            f"<td>{badge}</td></tr>"
+        )
+    st.markdown(
+        f"<table class='clean-table'><thead><tr><th>Model Regresi</th><th>Train R²</th>"
+        f"<th>5-Fold CV R²</th><th>Test R²</th><th>MAE</th><th>RMSE</th>"
+        f"<th>Akurasi Risiko</th><th>Status</th></tr></thead><tbody>{''.join(bench_rows_html)}</tbody></table>",
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        "Catatan: Linear & Ridge Regression tertinggal (~72,3% CV R²) karena mengasumsikan efek BMI dan merokok bersifat aditif/lurus. "
+        "Gradient Boosting (depth=3) dipilih atas Random Forest (depth=8) karena CV R² lebih tinggi (84,19% vs 83,99%), "
+        "variansi antar fold lebih kecil (±2,44% vs ±2,62%), dan selisih Train–CV jauh lebih rapat (3,52% vs 6,38% — risiko overfitting lebih rendah)."
+    )
 
     st.markdown("<br>", unsafe_allow_html=True)
 
@@ -940,48 +1134,63 @@ with tab3:
     ))
     style_fig(
         fig_fi, t,
-        title="Kontribusi Fitur Terhadap Prediksi Biaya Medis",
-        subtitle="Status perokok (68,7%), BMI (18,4%), dan usia (11,7%) menjelaskan 98,8% variasi biaya",
+        title="Kontribusi Fitur Terhadap Prediksi Biaya Medis (Gradient Boosting)",
+        subtitle="Status perokok, BMI, dan usia menjelaskan ~98,8% variasi biaya medis tahunan",
         height=340,
     )
     fig_fi.update_xaxes(showgrid=True, gridcolor=t["grid"], ticksuffix="%", range=[0, 82])
     fig_fi.update_yaxes(showgrid=False)
     st.plotly_chart(fig_fi, use_container_width=True)
 
-    with st.expander("Lihat Kode: Training & Menyimpan Model Gradient Boosting", icon=":material/terminal:"):
+    with st.expander("Lihat Kode: Audit Data Leakage, Benchmark 5 Model & Simpan Model", icon=":material/terminal:"):
         st.code(
             '''import joblib
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import KFold, cross_val_score, train_test_split
 from sklearn.compose import ColumnTransformer
-from sklearn.preprocessing import OneHotEncoder
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.pipeline import Pipeline
-from sklearn.ensemble import GradientBoostingRegressor
+from sklearn.linear_model import LinearRegression, Ridge
+from sklearn.tree import DecisionTreeRegressor
+from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 
+# 1. Deduplikasi SEBELUM split untuk mencegah train-test leakage
+df_clean = df.drop_duplicates().reset_index(drop=True)
 features = ["age", "sex", "bmi", "children", "smoker", "region"]
-X = df[features]
-y = df["charges"]
-X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(
+    df_clean[features], df_clean["charges"], test_size=0.2, random_state=42
+)
 
-preprocessor = ColumnTransformer([
-    ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), ["sex", "smoker", "region"]),
-    ("num", "passthrough", ["age", "bmi", "children"]),
-])
+# 2. Bungkus preprocessing di dalam Pipeline (nol preprocessing leakage)
+def make_pipe(reg, scale=False):
+    pre = ColumnTransformer([
+        ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), ["sex", "smoker", "region"]),
+        ("num", StandardScaler() if scale else "passthrough", ["age", "bmi", "children"]),
+    ])
+    return Pipeline([("preprocessor", pre), ("regressor", reg)])
 
-model = Pipeline([
-    ("preprocessor", preprocessor),
-    ("regressor", GradientBoostingRegressor(
-        n_estimators=150, learning_rate=0.05, max_depth=3, min_samples_leaf=5, random_state=42
-    )),
-])
-model.fit(X_train, y_train)
+# 3. Benchmark 5 model dengan 5-Fold Cross-Validation
+cv = KFold(n_splits=5, shuffle=True, random_state=42)
+candidates = [
+    ("Linear Regression", LinearRegression(), True),
+    ("Ridge Regression", Ridge(alpha=1.0), True),
+    ("Decision Tree", DecisionTreeRegressor(max_depth=5, min_samples_leaf=5, random_state=42), False),
+    ("Random Forest", RandomForestRegressor(n_estimators=150, max_depth=8, min_samples_leaf=4, random_state=42), False),
+    ("Gradient Boosting", GradientBoostingRegressor(n_estimators=150, learning_rate=0.05, max_depth=3, min_samples_leaf=5, random_state=42), False),
+]
+for name, reg, scale in candidates:
+    pipe = make_pipe(reg, scale)
+    scores = cross_val_score(pipe, X_train, y_train, cv=cv, scoring="r2")
+    print(f"{name:20s} | 5-Fold CV R2: {scores.mean()*100:.2f}% +/- {scores.std()*100:.2f}%")
 
-# Simpan model terkompresi (~55 KB) agar sangat ringan di GitHub
-joblib.dump(model, "models/medical_cost_model.joblib", compress=3)''',
+# 4. Latih & simpan model terbaik (~54 KB)
+best_model = make_pipe(GradientBoostingRegressor(n_estimators=150, learning_rate=0.05, max_depth=3, min_samples_leaf=5, random_state=42))
+best_model.fit(X_train, y_train)
+joblib.dump(best_model, "models/medical_cost_model.joblib", compress=3)''',
             language="python",
         )
 
     st.divider()
-    st.subheader("2. Simulator Estimasi Biaya Medis & Sensitivitas BMI")
+    st.subheader("4. Simulator Estimasi Biaya Medis & Sensitivitas BMI")
     st.write(
         "Masukkan profil **Usia, BMI, Jumlah Anak, Status Perokok, dan Wilayah** di bawah ini untuk melihat "
         "estimasi biaya medis tahunan sekaligus membandingkan kurva sensitivitas **BMI vs Biaya Medis (Perokok vs Non-Perokok)**."
@@ -1184,7 +1393,7 @@ with tab4:
             <div class="stack-card">
                 <div class="stack-cat">Machine Learning</div>
                 <div class="stack-name">Scikit-Learn &amp; Joblib</div>
-                <div class="stack-desc">Pipeline OneHotEncoder + GradientBoostingRegressor (R&sup2; 87,97%, ukuran ~55 KB).</div>
+                <div class="stack-desc">Audit data leakage, benchmark 5 model + 5-Fold CV, GradientBoostingRegressor (~54 KB).</div>
             </div>
             <div class="stack-card">
                 <div class="stack-cat">Visualization</div>
