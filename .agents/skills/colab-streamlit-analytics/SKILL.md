@@ -31,6 +31,15 @@ a consistent, beginner-replicable, publication-grade Streamlit application.
   Plotly EDA charts.
 
 ## 3. Predictive Modeling & Safe Deployment
+- **Mandatory 4-Layer Data Leakage Audit:** Before model selection, always:
+  1. Deduplicate exact rows (`drop_duplicates()`) **before** `train_test_split`.
+  2. Check exact feature overlap between `X_train` and `X_test` and report transparently.
+  3. Verify no target or post-event derived columns exist in `FEATURES`.
+  4. Keep all encoders/scalers inside `sklearn.pipeline.Pipeline` so `.fit()` never touches validation/test data.
+- **Multi-Model Benchmark (5-Fold CV):** Compare at least 4–5 diverse candidate models
+  (e.g., linear baselines + tree ensembles) using **5-Fold Cross-Validation** alongside
+  holdout test metrics, select the best model by CV stability/score, and save the audit
+  and comparison results to `models/model_benchmark.json`.
 - Check for target scale/outlier distortion (e.g., model ratios/margins like
   `Profit / Sales` and reconstruct `Sales * predicted_margin` when appropriate).
 - Evaluate with domain-relevant metrics (R², MAE, RMSE, directional accuracy)
@@ -47,16 +56,21 @@ Structure `app.py` into 4 progressive, beginner-friendly tabs:
    clean HTML summary tables, and collapsible `st.expander` with EDA code.
 2. **Dashboard Analitik:** Sidebar filters, 4 KPI cards, 4 upgraded Plotly
    charts, and collapsible visualization code.
-3. **Modeling & Simulator:** Modeling strategy, evaluation metrics, Feature
-   Importance chart, collapsible training code, interactive prediction simulator,
-   an aligned KPI-style status card (matching `st.metric` height, padding,
-   border-radius, muted top label, bold status + inline SVG icon, and short hint),
-   and sensitivity curve with break-even reference line.
+3. **Modeling & Simulator:** Modeling strategy, evaluation metrics (5-Fold CV +
+   Holdout Test), **Data Leakage Audit** explanation card + 4-row status table,
+   **Multi-Model Comparison** Plotly chart (CV ± Std vs Test) + clean HTML
+   benchmark table, Feature Importance chart, collapsible training/audit code,
+   interactive prediction simulator, an aligned KPI-style status card (matching
+   `st.metric` height, padding, border-radius, muted top label, bold status +
+   inline SVG icon, and short hint), and sensitivity curve with benchmark/reference
+   line.
 4. **Data & Cara Replikasi:** Filtered data preview, CSV download button,
    a responsive **Tech Stack & Architecture** card grid, step-by-step beginner
    replication guide (with secure `http.extraheader` push snippet), and
    side-by-side link buttons to **Open in Colab** (if `.ipynb` is in the repo),
    the Replication PDF, and the GitHub repo.
+- **Pre-Push Verification:** Smoke-test `app.py` with `streamlit.testing.v1.AppTest`
+  across Light Mode, Dark Mode, and Simulator inputs before pushing to GitHub.
 
 ## 5. Design System & Light-Mode Contrast Rules
 - **Base Config (Mandatory):** Always create `.streamlit/config.toml` with
@@ -71,10 +85,15 @@ Structure `app.py` into 4 progressive, beginner-friendly tabs:
 - **Modern Icons:** Use Google Material Symbols (`:material/...:`) for tabs,
   sidebar, buttons, and expanders, plus a minimalist inline SVG icon badge in
   the Hero Header (avoid legacy emojis).
-- **Plotly Chart Standards:** Every chart must use a shared `style_fig()` helper
-  with bold title + muted insight subtitle, direct formatted value labels,
-  semantic colors (profit vs loss), shaded risk zones / annotations where
-  helpful, and informative custom `hovertemplate`.
+- **Plotly Chart Standards (Zero-Overlap Rules):** Every chart must use a shared
+  `style_fig()` helper with generous top margin (`t >= 100`), top-anchored bold
+  title + muted insight subtitle (`y=0.96, yanchor="top"`), left-aligned
+  horizontal legend below the title (`x=0.0, y=1.02`) — or `showlegend=False`
+  when X-axis already labels categories (e.g., Box plots). Always add explicit
+  Y-axis headroom (`1.15x–1.22x` of max value) and `cliponaxis=False` for direct
+  value labels, use semantic colors, place shaded risk-zone labels as bordered
+  `add_annotation(...)` badges in clear headroom (avoiding `top right` collisions),
+  and include informative custom `hovertemplate`.
 - **HTML Safety:** When rendering custom HTML tables/cards with untrusted or
   user-supplied text, escape values with `html.escape()`.
 
