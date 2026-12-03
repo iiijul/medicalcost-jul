@@ -482,18 +482,26 @@ def inject_css(t: dict):
     )
 
 
-def style_fig(fig: go.Figure, t: dict, title: str, subtitle: str = "", height: int = 420) -> go.Figure:
+def style_fig(fig: go.Figure, t: dict, title: str, subtitle: str = "", height: int = 430) -> go.Figure:
     full_title = f"<b>{title}</b>"
     if subtitle:
-        full_title += f"<br><span style='font-size:12px;color:{t['muted']}'>{subtitle}</span>"
+        full_title += f"<br><span style='font-size:11.5px;color:{t['muted']}'>{subtitle}</span>"
     fig.update_layout(
         template=t["plotly_template"],
-        title=dict(text=full_title, x=0.0, xanchor="left", font=dict(size=16, color=t["text"], family=FONT_STACK)),
+        title=dict(
+            text=full_title,
+            x=0.0,
+            xanchor="left",
+            y=0.96,
+            yanchor="top",
+            pad=dict(b=10),
+            font=dict(size=15.5, color=t["text"], family=FONT_STACK),
+        ),
         font=dict(family=FONT_STACK, size=12, color=t["text"]),
         paper_bgcolor=t["surface"],
         plot_bgcolor=t["surface"],
         height=height,
-        margin=dict(l=24, r=24, t=72, b=36),
+        margin=dict(l=28, r=28, t=104, b=48),
         hoverlabel=dict(
             bgcolor=t["hover_bg"],
             font_size=12,
@@ -502,8 +510,14 @@ def style_fig(fig: go.Figure, t: dict, title: str, subtitle: str = "", height: i
             bordercolor=t["border"],
         ),
         legend=dict(
-            orientation="h", yanchor="bottom", y=1.01, xanchor="right", x=1.0,
-            title=None, font=dict(size=12, color=t["text"]),
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            xanchor="left",
+            x=0.0,
+            title=None,
+            bgcolor="rgba(0,0,0,0)",
+            font=dict(size=11.5, color=t["text"]),
         ),
     )
     fig.update_xaxes(showgrid=False, linecolor=t["border"], tickfont=dict(color=t["muted"]), title_font=dict(color=t["muted"]))
@@ -816,6 +830,8 @@ with tab2:
         col_left, col_right = st.columns([1.25, 1])
 
         with col_left:
+            max_y_bmi = float(filtered_df["charges"].max())
+            max_x_bmi = max(54.0, float(filtered_df["bmi"].max()) + 1.5)
             fig_bmi = go.Figure()
             for status, label, color in [("no", "Non-Perokok", t["low"]), ("yes", "Perokok", t["high"])]:
                 sub = filtered_df[filtered_df["smoker"] == status]
@@ -830,23 +846,31 @@ with tab2:
                         ),
                     ))
             fig_bmi.add_vrect(
-                x0=30, x1=max(54, float(filtered_df["bmi"].max()) + 1),
+                x0=30, x1=max_x_bmi,
                 fillcolor=t["high_bg"], line_width=0,
-                annotation_text="Zona Obesitas (BMI ≥ 30)", annotation_position="top right",
-                annotation_font=dict(size=11, color=t["high"], family=FONT_STACK),
             )
             fig_bmi.add_vline(x=30, line_dash="dash", line_color=t["high"], line_width=1.4)
+            fig_bmi.add_annotation(
+                x=30.6, y=max_y_bmi * 1.09, xanchor="left", yanchor="top",
+                text="Zona Obesitas (BMI ≥ 30)", showarrow=False,
+                font=dict(size=10.5, color=t["high"], family=FONT_STACK),
+                bgcolor=t["surface"], bordercolor=t["high"], borderwidth=1, borderpad=3,
+            )
             style_fig(
                 fig_bmi, t,
-                title="Hubungan BMI vs Biaya Medis (Perokok vs Non-Perokok)",
-                subtitle="Perokok mengalami lonjakan biaya tajam begitu melewati ambang obesitas (BMI ≥ 30)",
-                height=440,
+                title="Hubungan BMI vs Biaya Medis",
+                subtitle="Lonjakan tajam perokok terjadi saat melewati ambang obesitas (BMI ≥ 30)",
+                height=460,
             )
             fig_bmi.update_xaxes(title_text="Body Mass Index (BMI)")
-            fig_bmi.update_yaxes(title_text="Biaya Tahunan ($)", tickprefix="$", separatethousands=True)
+            fig_bmi.update_yaxes(
+                title_text="Biaya Tahunan ($)", tickprefix="$", separatethousands=True,
+                range=[0, max_y_bmi * 1.15],
+            )
             st.plotly_chart(fig_bmi, use_container_width=True)
 
         with col_right:
+            max_y_box = float(filtered_df["charges"].max())
             fig_box = go.Figure()
             for status, label, color in [("no", "Non-Perokok", t["low"]), ("yes", "Perokok", t["high"])]:
                 sub = filtered_df[filtered_df["smoker"] == status]
@@ -859,10 +883,14 @@ with tab2:
             style_fig(
                 fig_box, t,
                 title="Distribusi Biaya: Perokok vs Non-Perokok",
-                subtitle="Garis putus-putus menandai rata-rata (mean) masing-masing kelompok",
-                height=440,
+                subtitle="Garis putus-putus menandai rata-rata (mean) tiap kelompok",
+                height=460,
             )
-            fig_box.update_yaxes(title_text="Biaya Tahunan ($)", tickprefix="$", separatethousands=True)
+            fig_box.update_layout(showlegend=False, margin=dict(l=28, r=28, t=88, b=48))
+            fig_box.update_yaxes(
+                title_text="Biaya Tahunan ($)", tickprefix="$", separatethousands=True,
+                range=[0, max_y_box * 1.12],
+            )
             st.plotly_chart(fig_box, use_container_width=True)
 
         # --- Row 2: Age Group Trend & Region Comparison ---
@@ -870,6 +898,7 @@ with tab2:
 
         with col_left2:
             age_df = filtered_df.groupby(["age_group", "smoker"], as_index=False)["charges"].mean()
+            max_y_age = float(age_df["charges"].max()) if not age_df.empty else 40000.0
             fig_age = go.Figure()
             for status, label, color in [("no", "Non-Perokok", t["low"]), ("yes", "Perokok", t["high"])]:
                 sub = age_df[age_df["smoker"] == status].copy()
@@ -883,17 +912,22 @@ with tab2:
                         marker=dict(size=8, color=color),
                         text=sub["charges"].apply(fmt_usd),
                         textposition="top center",
+                        cliponaxis=False,
                         textfont=dict(size=10.5, color=color, family=FONT_STACK),
                         hovertemplate=f"<b>{label} (Usia %{{x}})</b><br>Rata-rata Biaya: $%{{y:,.0f}}<extra></extra>",
                     ))
             style_fig(
                 fig_age, t,
-                title="Rata-rata Biaya Medis per Kelompok Usia",
-                subtitle="Biaya naik konsisten dengan usia, dengan selisih lebar antara perokok & non-perokok",
-                height=410,
+                title="Rata-rata Biaya per Kelompok Usia",
+                subtitle="Biaya meningkat konsisten seiring bertambahnya usia",
+                height=430,
             )
+            fig_age.update_layout(margin=dict(l=32, r=36, t=104, b=48))
             fig_age.update_xaxes(title_text="Kelompok Usia (Tahun)")
-            fig_age.update_yaxes(title_text="Rata-rata Biaya ($)", tickprefix="$", separatethousands=True)
+            fig_age.update_yaxes(
+                title_text="Rata-rata Biaya ($)", tickprefix="$", separatethousands=True,
+                range=[0, max_y_age * 1.22],
+            )
             st.plotly_chart(fig_age, use_container_width=True)
 
         with col_right2:
@@ -901,6 +935,7 @@ with tab2:
                 filtered_df.groupby("region_label")["charges"].mean().sort_values(ascending=False).index.tolist()
             )
             reg_df = filtered_df.groupby(["region_label", "smoker"], as_index=False)["charges"].mean()
+            max_y_reg = float(reg_df["charges"].max()) if not reg_df.empty else 40000.0
             fig_reg = go.Figure()
             for status, label, color in [("no", "Non-Perokok", t["low"]), ("yes", "Perokok", t["high"])]:
                 sub = reg_df[reg_df["smoker"] == status].set_index("region_label").reindex(reg_order).dropna().reset_index()
@@ -909,17 +944,21 @@ with tab2:
                         x=sub["region_label"], y=sub["charges"], name=label,
                         marker_color=color,
                         text=sub["charges"].apply(fmt_usd), textposition="outside",
+                        cliponaxis=False,
                         textfont=dict(size=10.5, color=t["muted"], family=FONT_STACK),
                         hovertemplate=f"<b>%{{x}} — {label}</b><br>Rata-rata Biaya: $%{{y:,.0f}}<extra></extra>",
                     ))
             style_fig(
                 fig_reg, t,
-                title="Perbandingan Biaya Medis per Wilayah (Region)",
+                title="Rata-rata Biaya per Wilayah (Region)",
                 subtitle="Diurutkan dari wilayah dengan rata-rata biaya tertinggi",
-                height=410,
+                height=430,
             )
-            fig_reg.update_layout(barmode="group", bargap=0.28, bargroupgap=0.08)
-            fig_reg.update_yaxes(title_text="Rata-rata Biaya ($)", tickprefix="$", separatethousands=True)
+            fig_reg.update_layout(barmode="group", bargap=0.28, bargroupgap=0.10)
+            fig_reg.update_yaxes(
+                title_text="Rata-rata Biaya ($)", tickprefix="$", separatethousands=True,
+                range=[0, max_y_reg * 1.20],
+            )
             st.plotly_chart(fig_reg, use_container_width=True)
 
         with st.expander("Lihat Kode: Visualisasi Interaktif Plotly", icon=":material/terminal:"):
@@ -1055,10 +1094,10 @@ with tab3:
         fig_bench, t,
         title="Perbandingan R² Antar 5 Model Regresi (5-Fold CV vs Holdout Test)",
         subtitle="Model berbasis pohon unggul +11,9 poin R² dibanding model linear karena menangkap interaksi Merokok × BMI ≥ 30",
-        height=390,
+        height=420,
     )
-    fig_bench.update_layout(barmode="group", bargap=0.22, bargroupgap=0.08, margin=dict(l=24, r=90, t=72, b=36))
-    fig_bench.update_xaxes(showgrid=True, gridcolor=t["grid"], ticksuffix="%", range=[60, 102], title_text="R² Score (%)")
+    fig_bench.update_layout(barmode="group", bargap=0.22, bargroupgap=0.08, margin=dict(l=28, r=105, t=108, b=48))
+    fig_bench.update_xaxes(showgrid=True, gridcolor=t["grid"], ticksuffix="%", range=[60, 108], title_text="R² Score (%)")
     fig_bench.update_yaxes(showgrid=False)
     st.plotly_chart(fig_bench, use_container_width=True)
 
@@ -1296,11 +1335,10 @@ joblib.dump(best_model, "models/medical_cost_model.joblib", compress=3)''',
     alt_charge = max(0.0, float(model.predict(alt_df)[0]))
     gap_smoker = abs(pred_charge - alt_charge)
 
+    max_sim_y = max(float(pred_smoker_curve.max()), float(pred_nonsmoker_curve.max()), pop_avg_charge)
     fig_sim = go.Figure()
     fig_sim.add_vrect(
         x0=30, x1=50.5, fillcolor=t["high_bg"], line_width=0,
-        annotation_text="Zona Obesitas (BMI ≥ 30)", annotation_position="top right",
-        annotation_font=dict(size=11, color=t["high"], family=FONT_STACK),
     )
     fig_sim.add_trace(go.Scatter(
         x=bmi_grid, y=pred_smoker_curve, name="Perokok",
@@ -1332,14 +1370,23 @@ joblib.dump(best_model, "models/medical_cost_model.joblib", compress=3)''',
     )
     fig_sim.add_vline(x=30, line_dash="dash", line_color=t["high"], line_width=1.3)
     fig_sim.add_vline(x=in_bmi, line_dash="dot", line_color=t["muted"], line_width=1.2)
+    fig_sim.add_annotation(
+        x=30.5, y=max_sim_y * 1.12, xanchor="left", yanchor="top",
+        text="Zona Obesitas (BMI ≥ 30)", showarrow=False,
+        font=dict(size=10.5, color=t["high"], family=FONT_STACK),
+        bgcolor=t["surface"], bordercolor=t["high"], borderwidth=1, borderpad=3,
+    )
     style_fig(
         fig_sim, t,
         title=f"Kurva Sensitivitas BMI vs Biaya Medis (Usia {in_age} th, {in_children} Anak, {in_region_ui})",
         subtitle=f"Selisih biaya Perokok vs Non-Perokok pada profil ini mencapai ${gap_smoker:,.0f}/tahun",
-        height=420,
+        height=450,
     )
     fig_sim.update_xaxes(title_text="Body Mass Index (BMI)")
-    fig_sim.update_yaxes(title_text="Estimasi Biaya Tahunan ($)", tickprefix="$", separatethousands=True)
+    fig_sim.update_yaxes(
+        title_text="Estimasi Biaya Tahunan ($)", tickprefix="$", separatethousands=True,
+        range=[0, max_sim_y * 1.18],
+    )
     st.plotly_chart(fig_sim, use_container_width=True)
 
 # ==================== TAB 4: DATA & CARA REPLIKASI ====================
